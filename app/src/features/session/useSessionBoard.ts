@@ -6,6 +6,7 @@ import { runAutoDispatch } from '../dispatch/dispatchEngine';
 import { getCourtsWithMatches, type CourtWithMatch } from '../courts/courtService';
 import { getWaitingStacksWithPlayers, type StackWithPlayers } from '../queue/queueService';
 import { announceCourtAssignments, type CourtCall } from '../../shared/audio';
+import { getStoredPeerLinkConfig } from '../linking/DeviceLinkContext';
 
 /**
  * Loads the live session board (courts + waiting queue) and runs auto-dispatch.
@@ -32,11 +33,13 @@ export function useSessionBoard(sessionId: string) {
       }
       setSession(current);
 
-      // Automatically dispatch waiting players into any Open courts, but only when
-      // Auto-fill is enabled — otherwise the organizer starts full stacks manually.
+      const isPeerDevice = Boolean(getStoredPeerLinkConfig(sessionId));
+
+      // Automatically dispatch waiting players into any Open courts, but only on the Kiosk
+      // when Auto-fill is enabled — linked Scorer/Display peers are read-only replicas.
       const MAX_DISPATCH_ROUNDS = 12;
       const dispatchedMatches: Match[] = [];
-      if (current.autoFill) {
+      if (!isPeerDevice && current.autoFill) {
         for (let i = 0; i < MAX_DISPATCH_ROUNDS; i++) {
           const dispatched = await runAutoDispatch(sessionId);
           if (dispatched.length === 0) break;
@@ -57,12 +60,17 @@ export function useSessionBoard(sessionId: string) {
         });
       }
       setCalls(newCalls);
-      if (current.audioEnabled && newCalls.length > 0) {
+      if (!isPeerDevice && current.audioEnabled && newCalls.length > 0) {
         announceCourtAssignments(newCalls);
       }
 
       setCourts(await getCourtsWithMatches(sessionId));
       setStacks(await getWaitingStacksWithPlayers(sessionId));
+      if (!isPeerDevice && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('pickleq:board-updated', { detail: { sessionId } })
+        );
+      }
     } catch (err) {
       console.error('Failed to load session board:', err);
     } finally {
@@ -74,8 +82,20 @@ export function useSessionBoard(sessionId: string) {
     const id = setTimeout(() => {
       void refresh();
     }, 0);
-    return () => clearTimeout(id);
-  }, [refresh]);
+
+    const handleSnapshotApplied = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ sessionId?: string }>).detail;
+      if (!detail?.sessionId || detail.sessionId === sessionId) {
+        void refresh();
+      }
+    };
+
+    window.addEventListener('pickleq:snapshot-applied', handleSnapshotApplied);
+    return () => {
+      clearTimeout(id);
+      window.removeEventListener('pickleq:snapshot-applied', handleSnapshotApplied);
+    };
+  }, [refresh, sessionId]);
 
   return { session, courts, stacks, calls, loading, refresh };
 }

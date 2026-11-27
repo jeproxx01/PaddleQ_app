@@ -1,12 +1,16 @@
 'use client';
 
 import React, { Suspense, useEffect, useState } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { db, type Session } from '@/db/db';
+import {
+  DeviceLinkProvider,
+  useDeviceLink,
+} from '@/features/linking/DeviceLinkContext';
 import { SessionIdContext } from './SessionContext';
 import { SessionSidebar } from './SessionSidebar';
 
-export function SessionShell({
+function SessionShellInner({
   sessionId,
   children,
 }: {
@@ -15,9 +19,23 @@ export function SessionShell({
 }) {
   const [session, setSession] = useState<Session | null>(null);
   const pathname = usePathname();
+  const router = useRouter();
+  const deviceLink = useDeviceLink();
+  const role = deviceLink?.role ?? 'kiosk';
 
-  // The Broadcast Screen (/show) renders full-screen without sidebar chrome
-  const isBroadcast = pathname?.endsWith('/show');
+  // The Broadcast Screen (/show) and Display/Scorer roles render without organizer sidebar chrome
+  const isBroadcast = pathname?.endsWith('/show') || role === 'display';
+  const isScorer = pathname?.endsWith('/scorer') || role === 'scorer';
+
+  // Enforce role-scoped routes for Display (/show) and Scorer (/scorer)
+  useEffect(() => {
+    if (!sessionId) return;
+    if (role === 'display' && !pathname?.endsWith('/show')) {
+      router.replace(`/sessions/${sessionId}/show`);
+    } else if (role === 'scorer' && !pathname?.endsWith('/scorer')) {
+      router.replace(`/sessions/${sessionId}/scorer`);
+    }
+  }, [role, pathname, router, sessionId]);
 
   useEffect(() => {
     if (!sessionId) return;
@@ -30,28 +48,40 @@ export function SessionShell({
     };
   }, [sessionId]);
 
-  if (isBroadcast) {
+  if (isBroadcast || isScorer) {
     return (
-      <SessionIdContext.Provider value={sessionId}>
-        <main className="h-screen w-screen bg-obsidian-dark text-white overflow-y-auto">
-          {children}
-        </main>
-      </SessionIdContext.Provider>
+      <main className="h-screen w-screen bg-obsidian-dark text-white overflow-y-auto">
+        {children}
+      </main>
     );
   }
 
   return (
+    <div className="flex h-screen w-screen bg-obsidian-dark text-white">
+      <Suspense fallback={<div className="w-16 shrink-0 border-r border-card-border" />}>
+        <SessionSidebar
+          sessionId={sessionId}
+          sessionName={session?.name}
+          status={session?.status}
+        />
+      </Suspense>
+      <main className="flex-1 overflow-y-auto">{children}</main>
+    </div>
+  );
+}
+
+export function SessionShell({
+  sessionId,
+  children,
+}: {
+  sessionId: string;
+  children: React.ReactNode;
+}) {
+  return (
     <SessionIdContext.Provider value={sessionId}>
-      <div className="flex h-screen w-screen bg-obsidian-dark text-white">
-        <Suspense fallback={<div className="w-16 shrink-0 border-r border-card-border" />}>
-          <SessionSidebar
-            sessionId={sessionId}
-            sessionName={session?.name}
-            status={session?.status}
-          />
-        </Suspense>
-        <main className="flex-1 overflow-y-auto">{children}</main>
-      </div>
+      <DeviceLinkProvider sessionId={sessionId}>
+        <SessionShellInner sessionId={sessionId}>{children}</SessionShellInner>
+      </DeviceLinkProvider>
     </SessionIdContext.Provider>
   );
 }

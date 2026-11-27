@@ -5,6 +5,7 @@ import { X, Check, Delete, Trophy } from 'lucide-react';
 import { type CourtWithMatch } from '../courts/courtService';
 import { recordScore } from './scoringService';
 import { playWinCue } from '@/shared/audio';
+import { useDeviceLink, getStoredPeerLinkConfig } from '@/features/linking/DeviceLinkContext';
 
 interface ScorekeeperModalProps {
   court: CourtWithMatch;
@@ -15,6 +16,7 @@ interface ScorekeeperModalProps {
 
 export function ScorekeeperModal({ court, sessionId, onClose, onScored }: ScorekeeperModalProps) {
   const match = court.activeMatch;
+  const deviceLink = useDeviceLink();
   const [scores, setScores] = useState<[string, string]>(['', '']);
   const [activeScoreIndex, setActiveScoreIndex] = useState<0 | 1>(0);
   const [winningTeam, setWinningTeam] = useState<1 | 2 | null>(null);
@@ -64,13 +66,26 @@ export function ScorekeeperModal({ court, sessionId, onClose, onScored }: Scorek
     setIsSubmitting(true);
     setError(null);
     try {
-      await recordScore(sessionId, match.id, s1, s2, winningTeam);
+      const isLinkedPeer = Boolean(getStoredPeerLinkConfig(sessionId));
+      if (isLinkedPeer && deviceLink) {
+        await deviceLink.sendRecordScore({
+          sessionId,
+          matchId: match.id,
+          score1: s1,
+          score2: s2,
+          winningTeam,
+        });
+      } else {
+        await recordScore(sessionId, match.id, s1, s2, winningTeam);
+      }
       playWinCue();
       await onScored();
       onClose();
     } catch (err) {
       console.error('Failed to record score:', err);
-      setError('Failed to record score. Please try again.');
+      setError(
+        err instanceof Error ? err.message : 'Failed to record score. Please try again.'
+      );
     } finally {
       setIsSubmitting(false);
     }

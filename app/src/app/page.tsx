@@ -52,6 +52,13 @@ export default function LandingPage() {
           <span className="hover:text-white cursor-pointer">Local Kiosk</span>
         </nav>
         <div className="flex items-center gap-3">
+          <Link
+            href="/join"
+            className="h-11 px-4 rounded-xl bg-card-surface border border-card-border text-white font-semibold text-sm flex items-center gap-2 hover:border-cyan/50 transition-colors"
+          >
+            <Radio className="w-4 h-4 text-cyan" />
+            Join Device
+          </Link>
           {activeSession && (
             <Link
               href={`/sessions/${activeSession.id}`}
