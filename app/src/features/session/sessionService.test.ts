@@ -47,6 +47,26 @@ describe('sessionService', () => {
     expect(courts).toHaveLength(6);
   });
 
+  it('persists autoFill and skillMixing from options', async () => {
+    const session = await startSession({
+      autoFill: true,
+      skillMixing: 'gender-format',
+    });
+
+    expect(session.autoFill).toBe(true);
+    expect(session.skillMixing).toBe('gender-format');
+
+    const stored = await db.sessions.get(session.id);
+    expect(stored?.autoFill).toBe(true);
+    expect(stored?.skillMixing).toBe('gender-format');
+  });
+
+  it('defaults autoFill to false and skillMixing to auto-balance when not specified', async () => {
+    const session = await startSession({});
+    expect(session.autoFill).toBe(false);
+    expect(session.skillMixing).toBe('auto-balance');
+  });
+
   it('clamps or validates court counts to the 1-12 range', async () => {
     await expect(startSession({ courtCount: 0 })).rejects.toThrow(
       'Court count must be between 1 and 12'

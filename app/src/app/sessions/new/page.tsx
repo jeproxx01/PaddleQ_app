@@ -43,6 +43,8 @@ export default function NewSessionWizard() {
         targetScore: resolvedTargetScore,
         timeLimitMinutes,
         audioEnabled,
+        autoFill,
+        skillMixing,
       });
 
       const lines = bulkPlayers

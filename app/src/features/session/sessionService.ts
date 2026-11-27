@@ -10,6 +10,8 @@ export interface StartSessionOptions {
   timeLimitMinutes?: number;
   pin?: string;
   audioEnabled?: boolean;
+  autoFill?: boolean;
+  skillMixing?: SkillMixing;
 }
 
 export async function getCurrentSession(): Promise<Session | undefined> {
@@ -36,8 +38,8 @@ export async function startSession(options: StartSessionOptions = {}): Promise<S
   const recordScores: RecordScoresMode = options.recordScores ?? 'winners-and-scores';
   const targetScore = options.targetScore ?? 11;
   const audioEnabled = options.audioEnabled ?? true;
-  const autoFill = false;
-  const skillMixing: SkillMixing = 'auto-balance';
+  const autoFill = options.autoFill ?? false;
+  const skillMixing: SkillMixing = options.skillMixing ?? 'auto-balance';
   const timeLimitMinutes = options.timeLimitMinutes;
 
   // Finalize any previously active session
