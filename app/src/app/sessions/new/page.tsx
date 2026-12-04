@@ -270,6 +270,8 @@ export default function NewSessionWizard() {
               <button
                 type="button"
                 onClick={() => setAudioEnabled((v) => !v)}
+                aria-label="Enable court audio"
+                aria-pressed={audioEnabled}
                 className={`w-12 h-7 rounded-full transition-colors ${audioEnabled ? 'bg-volt' : 'bg-card-border'}`}
               >
                 <span
@@ -285,6 +287,8 @@ export default function NewSessionWizard() {
               <button
                 type="button"
                 onClick={() => setAutoFill((v) => !v)}
+                aria-label="Auto-fill courts"
+                aria-pressed={autoFill}
                 className={`w-12 h-7 rounded-full transition-colors ${autoFill ? 'bg-volt' : 'bg-card-border'}`}
               >
                 <span

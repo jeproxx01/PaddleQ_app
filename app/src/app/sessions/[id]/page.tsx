@@ -131,6 +131,7 @@ export default function CourtsPage() {
 
       {calls.length > 0 && callIndex < calls.length && (
         <CourtCallModal
+          key={calls[callIndex].id}
           courtNumber={calls[callIndex].courtNumber}
           playerNames={calls[callIndex].playerNames}
           onDismiss={() => setCallIndex((i) => i + 1)}
