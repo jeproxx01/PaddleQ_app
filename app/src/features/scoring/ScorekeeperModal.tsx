@@ -120,30 +120,34 @@ export function ScorekeeperModal({ court, sessionId, onClose, onScored }: Scorek
         {/* Teams & Winner selection */}
         <div className="grid grid-cols-2 gap-3 my-5">
           {teams.map((team) => (
-            <button
+            <div
               key={team}
-              type="button"
-              onClick={() => {
-                setWinningTeam(team);
-                setActiveScoreIndex((team - 1) as 0 | 1);
-              }}
-              className={`p-4 rounded-xl border text-left transition-all ${
+              className={`p-4 rounded-xl border transition-all ${
                 winningTeam === team
                   ? 'border-volt bg-volt/10'
                   : 'border-card-border bg-obsidian-dark/70 hover:border-volt/40'
               }`}
             >
-              <div className="flex items-center justify-between">
-                <span className={`text-sm font-bold ${winningTeam === team ? 'text-volt' : 'text-text-secondary'}`}>
-                  Team {team}
-                </span>
-                {winningTeam === team && (
-                  <span className="px-2 py-0.5 rounded-full bg-volt/20 text-volt text-[10px] font-bold">
-                    WINNER
+              <button
+                type="button"
+                onClick={() => {
+                  setWinningTeam(team);
+                  setActiveScoreIndex((team - 1) as 0 | 1);
+                }}
+                className="w-full text-left"
+              >
+                <div className="flex items-center justify-between">
+                  <span className={`text-sm font-bold ${winningTeam === team ? 'text-volt' : 'text-text-secondary'}`}>
+                    Team {team}
                   </span>
-                )}
-              </div>
-              <div className="text-white font-semibold mt-2">{teamPlayers[team].join(' & ')}</div>
+                  {winningTeam === team && (
+                    <span className="px-2 py-0.5 rounded-full bg-volt/20 text-volt text-[10px] font-bold">
+                      WINNER
+                    </span>
+                  )}
+                </div>
+                <div className="text-white font-semibold mt-2">{teamPlayers[team].join(' & ')}</div>
+              </button>
               <button
                 type="button"
                 onClick={() => setActiveScoreIndex((team - 1) as 0 | 1)}
@@ -153,7 +157,7 @@ export function ScorekeeperModal({ court, sessionId, onClose, onScored }: Scorek
               >
                 {scores[team - 1] === '' ? '—' : scores[team - 1]}
               </button>
-            </button>
+            </div>
           ))}
         </div>
 
