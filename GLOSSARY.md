@@ -13,7 +13,7 @@ One contiguous period of open play at a venue, with its own court count, game mo
 _Avoid_: game night, event
 
 **Court**:
-One playable court in a session, holding an in-progress match or standing `Open`.
+One playable court in a session, standing `Open`, `Staged` (candidate foursome ready to start), `In Play` (active match), or `Paused` (held out of auto-fill rotation).
 _Avoid_: lane, station
 
 **Stack**:
@@ -61,8 +61,12 @@ A per-player record of match wins and losses tracked across a single Session, su
 _Avoid_: ranking
 
 **Dispatch**:
-The act of assigning the next eligible Stack to an Open court, announcing it via audio call and on-screen flash.
+The act of confirming a `Staged` foursome onto a court (or starting a match directly), starting its timer and announcing it via audio call and on-screen flash.
 _Avoid_: assignment, seating
+
+**Staging**:
+Placing a candidate foursome onto an `Open` court in `Staged` (`ready to start`) state—via Auto-fill, Fill all courts, or manual pick—so the organizer can review or swap before starting play.
+_Avoid_: pre-dispatch, queuing on court
 
 **Selection Criteria**:
 The reasons a given four were picked, shown tappable on the court card: waited longest, skill mix, new partners. Exists to settle "why them and not me?" disputes.
@@ -89,8 +93,12 @@ The pre-session staging area at `/sessions/[id]/lobby` with check-in tabs, an at
 _Avoid_: waiting room, pre-game screen
 
 **Sidebar**:
-The persistent left navigation (collapsed 64px) present across all `/sessions/[id]/*` routes, featuring court dashboard, lobby, queue, player roster, history, tournament summary, admin settings, and an exit action back to the Landing Page.
+The persistent navigation rail across organizer `/sessions/[id]/*` routes: an 80px compact rail with labeled primary actions (`Courts`, `Queue`, `Players`, `Summary`), a `More` menu for secondary venue/admin screens, an expandable grouped view, and a bottom bar on narrow screens.
 _Avoid_: nav rail, menu bar
+
+**Command Center**:
+The organizer's main live-play workspace at `/sessions/[id]`, pairing the court grid on the left with the `Next games` / `Waiting line` queue drawer on the right and a recent-games ticker at the bottom.
+_Avoid_: dashboard, main view
 
 **Broadcast Screen**:
 The read-only `/show` route rendered on a TV via HDMI or local-network cast, showing live court assignments, winner moments, and queue animations.

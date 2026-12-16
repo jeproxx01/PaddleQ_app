@@ -11,3 +11,7 @@ Canonical five triage roles (`needs-triage`, `needs-info`, `ready-for-agent`, `r
 ### Domain docs
 
 Single-context layout (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+
+### Commits
+
+Do not commit changes automatically. Always wait for explicit user approval before running `git commit`.
