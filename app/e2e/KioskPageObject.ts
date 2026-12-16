@@ -127,9 +127,17 @@ export class KioskPageObject {
 
   // ── Sidebar navigation ──────────────────────────────────────────────
 
-  /** Sidebar nav links use an icon + `title` (no visible text). */
+  /** Desktop sidebar nav links/buttons carry a `title` attribute. */
   sidebarNav(label: string): Locator {
-    return this.page.getByTitle(label, { exact: true });
+    return this.page.getByRole('complementary').getByTitle(label, { exact: true });
+  }
+
+  private async clickSecondaryNav(label: string): Promise<void> {
+    const item = this.sidebarNav(label);
+    if (!(await item.isVisible())) {
+      await this.sidebarNav('More').click();
+    }
+    await item.click();
   }
 
   async gotoQueue(): Promise<void> {
@@ -138,7 +146,7 @@ export class KioskPageObject {
   }
 
   async gotoShow(): Promise<void> {
-    await this.sidebarNav('Show').click();
+    await this.clickSecondaryNav('Show');
     await this.page.waitForURL(/\/sessions\/[^/]+\/show/);
   }
 
@@ -158,12 +166,12 @@ export class KioskPageObject {
   }
 
   async gotoCheckIn(): Promise<void> {
-    await this.sidebarNav('Check-In').click();
+    await this.clickSecondaryNav('Check-In');
     await this.page.waitForURL(/\/sessions\/[^/]+\/check-in/);
   }
 
   async gotoLinkDevices(): Promise<void> {
-    await this.sidebarNav('Link Devices').click();
+    await this.clickSecondaryNav('Link Devices');
     await this.page.waitForURL(/\/sessions\/[^/]+\/link/);
   }
 

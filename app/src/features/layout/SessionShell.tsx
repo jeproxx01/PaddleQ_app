@@ -57,15 +57,15 @@ function SessionShellInner({
   }
 
   return (
-    <div className="flex h-screen w-screen bg-obsidian-dark text-white">
-      <Suspense fallback={<div className="w-16 shrink-0 border-r border-card-border" />}>
+    <div className="flex flex-col md:flex-row h-screen w-screen bg-obsidian-dark text-white">
+      <Suspense fallback={<div className="hidden md:block w-20 shrink-0 border-r border-card-border" />}>
         <SessionSidebar
           sessionId={sessionId}
           sessionName={session?.name}
           status={session?.status}
         />
       </Suspense>
-      <main className="flex-1 overflow-y-auto">{children}</main>
+      <main className="flex-1 overflow-y-auto pb-14 md:pb-0">{children}</main>
     </div>
   );
 }
