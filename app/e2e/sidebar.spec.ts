@@ -12,6 +12,7 @@ test.describe('Option A Sidebar & Responsive Navigation', () => {
     await kiosk.createSession({ name: 'Sidebar Test', players: TEN_PLAYERS });
     await kiosk.startLiveSession();
     await kiosk.dismissAllCourtCalls();
+    await kiosk.startStagedGames();
 
     const sidebar = page.getByRole('complementary');
     await expect(sidebar).toBeVisible();

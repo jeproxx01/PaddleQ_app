@@ -104,13 +104,36 @@ export interface TournamentFixture {
   winnerTeamId?: string;
 }
 
+export type CourtStatus = 'open' | 'staged' | 'in_play' | 'paused';
+
+/**
+ * A draft foursome held on a `Staged` court: team pairings and Selection
+ * Criteria exist, but no Match is created and no timer runs until the
+ * organizer confirms with Start game.
+ */
+export interface StagedAssignment {
+  playerIds: string[];
+  team1PlayerIds: string[];
+  team2PlayerIds: string[];
+  selectionReasons: string[];
+  stagedAt: number;
+  /** Winner Takes All: the scheduled fixture this lineup will start. */
+  fixtureId?: string;
+  /** Dispatch Audit Trail carried over from candidate evaluation. */
+  auditTrail?: DispatchAudit;
+}
+
 export interface Court {
   id: string;
   sessionId: string;
   courtNumber: number;
   courtGroupId?: string;
-  status: 'open' | 'in_play';
+  status: CourtStatus;
   activeMatchId?: string;
+  /** Draft lineup on a `Staged` court; absent on every other status. */
+  stagedAssignment?: StagedAssignment;
+  /** Candidate foursomes already rejected here via Another lineup. */
+  rejectedCandidateKeys?: string[];
   updatedAt: number;
 }
 

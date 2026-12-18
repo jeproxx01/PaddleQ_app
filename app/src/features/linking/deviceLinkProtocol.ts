@@ -1,5 +1,5 @@
 import { db, type DeviceLink } from '../../db/db';
-import { runAutoDispatch } from '../dispatch/dispatchEngine';
+import { runAutoFill } from '../dispatch/stagingService';
 import { recordScore } from '../scoring/scoringService';
 import type { SessionSnapshot } from './sessionSyncService';
 import type { LinkableDeviceRole } from './signalingStore';
@@ -88,10 +88,7 @@ export function createHostMessageHandler(options: HostMessageHandlerOptions) {
 
         const session = await db.sessions.get(sessionId);
         if (session?.autoFill) {
-          for (let i = 0; i < 4; i++) {
-            const dispatched = await runAutoDispatch(sessionId);
-            if (dispatched.length === 0) break;
-          }
+          await runAutoFill(sessionId);
         }
 
         sendToPeer(peerId, {

@@ -3,7 +3,14 @@ import 'fake-indexeddb/auto';
 import { db } from '../../db/db';
 import { startSession } from '../session/sessionService';
 import { getOrCreatePlayer, joinSolo, joinPair } from '../queue/queueService';
-import { runAutoDispatch, evaluateCandidateFoursomes, dispatchStack } from './dispatchEngine';
+import {
+  buildQueueContext,
+  candidateKey,
+  evaluateCandidateFoursomes,
+  dispatchStack,
+  selectBestCandidate,
+} from './dispatchEngine';
+import { stageCourt } from './stagingService';
 
 describe('dispatchEngine', () => {
   let sessionId: string;
@@ -15,68 +22,17 @@ describe('dispatchEngine', () => {
     sessionId = session.id;
   });
 
-  describe('Sliding window and FIFO backbone invariants', () => {
-    it('does not dispatch if fewer than 4 players are waiting', async () => {
+  describe('Candidate selection', () => {
+    it('selects nothing when fewer than 4 players are waiting', async () => {
       const p1 = await getOrCreatePlayer('P1', 'beginner');
       const p2 = await getOrCreatePlayer('P2', 'intermediate');
       await joinPair(sessionId, p1.id, p2.id);
 
-      const dispatches = await runAutoDispatch(sessionId);
-      expect(dispatches).toHaveLength(0);
-
-      const courts = await db.courts.where('sessionId').equals(sessionId).toArray();
-      expect(courts.every((c) => c.status === 'open')).toBe(true);
+      const ctx = await buildQueueContext(sessionId);
+      expect(selectBestCandidate(ctx)).toBeNull();
     });
 
-    it('dispatches the oldest waiting 4 players to Court 1 when open', async () => {
-      const players = await Promise.all([
-        getOrCreatePlayer('Alpha', 'intermediate'),
-        getOrCreatePlayer('Beta', 'intermediate'),
-        getOrCreatePlayer('Gamma', 'advanced'),
-        getOrCreatePlayer('Delta', 'beginner'),
-      ]);
-
-      for (const p of players) {
-        await joinSolo(sessionId, p.id);
-      }
-
-      const dispatches = await runAutoDispatch(sessionId);
-      expect(dispatches).toHaveLength(1);
-
-      const match = dispatches[0];
-      expect(match.playerIds).toHaveLength(4);
-      expect(match.selectionReasons).toContain('Waited longest');
-      expect(match.gameMode).toBe('open-play');
-      expect(match.status).toBe('in_play');
-
-      // Court 1 should now be IN PLAY
-      const court1 = await db.courts
-        .where('sessionId')
-        .equals(sessionId)
-        .and((c) => c.courtNumber === 1)
-        .first();
-      expect(court1?.status).toBe('in_play');
-      expect(court1?.activeMatchId).toBe(match.id);
-
-      // Remaining court 2 should still be OPEN
-      const court2 = await db.courts
-        .where('sessionId')
-        .equals(sessionId)
-        .and((c) => c.courtNumber === 2)
-        .first();
-      expect(court2?.status).toBe('open');
-
-      // Stacks in queue should be marked dispatched
-      const waiting = await db.stacks
-        .where('sessionId')
-        .equals(sessionId)
-        .and((s) => s.status === 'waiting')
-        .toArray();
-      expect(waiting).toHaveLength(0);
-    });
-
-    it('strictly confines selection to the first-14 candidate window without letting the 16th player jump line', async () => {
-      // Create 16 players in order
+    it('picks the oldest waiting players and never lets the 16th jump the line', async () => {
       const playerList = [];
       for (let i = 1; i <= 16; i++) {
         const skill = i === 16 ? 'advanced' : 'beginner';
@@ -85,15 +41,20 @@ describe('dispatchEngine', () => {
         await joinSolo(sessionId, p.id);
       }
 
-      // Even though Player 16 is Advanced, they are outside the first-14 window
-      const dispatches = await runAutoDispatch(sessionId);
-      expect(dispatches).toHaveLength(1);
+      const choice = selectBestCandidate(await buildQueueContext(sessionId));
+      expect(choice).not.toBeNull();
 
-      const dispatchedPlayerIds = dispatches[0].playerIds;
-      expect(dispatchedPlayerIds).not.toContain(playerList[15].id); // Player 16 never jumps ahead
+      const selectedIds = choice!.scored.players.map((p) => p.id);
+      expect(selectedIds).toHaveLength(4);
+      // Player 16 sits outside the first-14 window, so the advanced player
+      // can never jump ahead of the FIFO backbone.
+      expect(selectedIds).not.toContain(playerList[15].id);
+      expect(selectedIds).toEqual(
+        expect.arrayContaining([playerList[0].id, playerList[1].id])
+      );
     });
 
-    it('preserves Team Lock pairs intact during dispatch', async () => {
+    it('keeps Team Lock pairs atomic in the selected candidate', async () => {
       const p1 = await getOrCreatePlayer('Partner 1', 'advanced');
       const p2 = await getOrCreatePlayer('Partner 2', 'advanced');
       await joinPair(sessionId, p1.id, p2.id);
@@ -103,86 +64,70 @@ describe('dispatchEngine', () => {
       await joinSolo(sessionId, p3.id);
       await joinSolo(sessionId, p4.id);
 
-      const dispatches = await runAutoDispatch(sessionId);
-      expect(dispatches).toHaveLength(1);
+      const choice = selectBestCandidate(await buildQueueContext(sessionId));
+      expect(choice).not.toBeNull();
 
-      const match = dispatches[0];
-      // Partners 1 and 2 must be on the same team!
-      const team1HasBoth =
-        match.team1PlayerIds.includes(p1.id) && match.team1PlayerIds.includes(p2.id);
-      const team2HasBoth =
-        match.team2PlayerIds.includes(p1.id) && match.team2PlayerIds.includes(p2.id);
-      expect(team1HasBoth || team2HasBoth).toBe(true);
+      const team1 = choice!.scored.team1.map((p) => p.id);
+      const team2 = choice!.scored.team2.map((p) => p.id);
+      const together =
+        team1.includes(p1.id) && team1.includes(p2.id)
+          ? true
+          : team2.includes(p1.id) && team2.includes(p2.id);
+      expect(together).toBe(true);
     });
-  });
 
-  describe('Dispatch audit trail', () => {
-    it('logs a full audit trail for every dispatch decision', async () => {
-      const players = await Promise.all([
-        getOrCreatePlayer('Alpha', 'intermediate'),
-        getOrCreatePlayer('Beta', 'intermediate'),
-        getOrCreatePlayer('Gamma', 'advanced'),
-        getOrCreatePlayer('Delta', 'beginner'),
-        getOrCreatePlayer('Echo', 'beginner'),
-        getOrCreatePlayer('Foxtrot', 'beginner'),
-      ]);
-      for (const p of players) await joinSolo(sessionId, p.id);
-
-      const dispatches = await runAutoDispatch(sessionId);
-      expect(dispatches).toHaveLength(1);
-
-      const audit = dispatches[0].auditTrail;
-      expect(audit).toBeDefined();
-      expect(audit!.timestamp).toBeGreaterThan(0);
-      expect(audit!.candidatePoolSize).toBe(6);
-      expect(audit!.criteria).toContain('Waited longest');
-      expect(audit!.evaluated.length).toBeGreaterThan(0);
-      expect(audit!.evaluated.every((e) => e.playerIds.length === 4)).toBe(true);
-    });
-  });
-
-  describe('Manual dispatch', () => {
-    it('dispatches a specific complete stack on demand', async () => {
-      const players = await Promise.all([
-        getOrCreatePlayer('A', 'beginner'),
-        getOrCreatePlayer('B', 'beginner'),
-        getOrCreatePlayer('C', 'beginner'),
-        getOrCreatePlayer('D', 'beginner'),
-      ]);
-      let stackId: string | undefined;
-      for (const p of players) {
-        const s = await joinSolo(sessionId, p.id);
-        stackId = s.id; // solos merge into one 4/4 stack
+    it('excludes players already staged on another court', async () => {
+      const players = [];
+      for (let i = 1; i <= 6; i++) {
+        const p = await getOrCreatePlayer(`P${i}`, 'intermediate');
+        players.push(p);
+        await joinSolo(sessionId, p.id);
       }
 
-      const fullStack = await db.stacks.get(stackId!);
-      expect(fullStack?.playerIds).toHaveLength(4);
+      const ctx = await buildQueueContext(sessionId, new Set([players[0].id, players[1].id]));
+      const choice = selectBestCandidate(ctx);
+      expect(choice).not.toBeNull();
 
-      const match = await dispatchStack(sessionId, stackId!);
-      expect(match).not.toBeNull();
-      expect(match!.playerIds).toHaveLength(4);
-      expect(match!.status).toBe('in_play');
-
-      const court1 = await db.courts
-        .where('sessionId')
-        .equals(sessionId)
-        .and((c) => c.courtNumber === 1)
-        .first();
-      expect(court1?.status).toBe('in_play');
-      expect(court1?.activeMatchId).toBe(match!.id);
-
-      const stack = await db.stacks.get(stackId!);
-      expect(stack?.status).toBe('dispatched');
+      const selectedIds = choice!.scored.players.map((p) => p.id);
+      expect(selectedIds).not.toContain(players[0].id);
+      expect(selectedIds).not.toContain(players[1].id);
+      expect(selectedIds).toHaveLength(4);
     });
 
-    it('returns null for an incomplete stack', async () => {
-      const p1 = await getOrCreatePlayer('Solo A', 'beginner');
-      const p2 = await getOrCreatePlayer('Solo B', 'beginner');
-      await joinSolo(sessionId, p1.id);
-      const stack = await joinSolo(sessionId, p2.id);
+    it('skips candidate foursomes listed in rejectedKeys (Another lineup)', async () => {
+      const players = [];
+      for (let i = 1; i <= 5; i++) {
+        const p = await getOrCreatePlayer(`R${i}`, 'intermediate');
+        players.push(p);
+        await joinSolo(sessionId, p.id);
+      }
 
-      const match = await dispatchStack(sessionId, stack.id);
-      expect(match).toBeNull();
+      const ctx = await buildQueueContext(sessionId);
+      const first = selectBestCandidate(ctx);
+      expect(first).not.toBeNull();
+
+      const rejected = new Set([candidateKey(first!.scored.players.map((p) => p.id))]);
+      const second = selectBestCandidate(ctx, rejected);
+      expect(second).not.toBeNull();
+      expect(candidateKey(second!.scored.players.map((p) => p.id))).not.toBe(
+        candidateKey(first!.scored.players.map((p) => p.id))
+      );
+
+      // With only 5 players every candidate is now rejected.
+      const allKeys = new Set<string>();
+      for (let i = 0; i < 5; i++) {
+        for (let j = i + 1; j < 5; j++) {
+          for (let k = j + 1; k < 5; k++) {
+            for (let l = k + 1; l < 5; l++) {
+              allKeys.add(
+                candidateKey([players[i].id, players[j].id, players[k].id, players[l].id])
+              );
+            }
+          }
+        }
+      }
+      const none = selectBestCandidate(ctx, allKeys);
+      expect(none).toBeNull();
     });
   });
 
@@ -232,76 +177,77 @@ describe('dispatchEngine', () => {
     });
   });
 
-  describe('New Game Mode Dispatches', () => {
-    it('dispatches Winner vs Winner from the Winners Pool in winner-vs-loser-pools mode', async () => {
-      const session = await startSession({ courtCount: 1, gameMode: 'winner-vs-loser-pools' });
-      const [w1, w2, w3, w4] = await Promise.all([
-        getOrCreatePlayer('W1', 'intermediate'),
-        getOrCreatePlayer('W2', 'intermediate'),
-        getOrCreatePlayer('W3', 'intermediate'),
-        getOrCreatePlayer('W4', 'intermediate'),
+  describe('Manual dispatch', () => {
+    it('dispatches a specific complete stack on demand', async () => {
+      const players = await Promise.all([
+        getOrCreatePlayer('A', 'beginner'),
+        getOrCreatePlayer('B', 'beginner'),
+        getOrCreatePlayer('C', 'beginner'),
+        getOrCreatePlayer('D', 'beginner'),
       ]);
+      let stackId: string | undefined;
+      for (const p of players) {
+        const s = await joinSolo(sessionId, p.id);
+        stackId = s.id; // solos merge into one 4/4 stack
+      }
 
-      const now = Date.now();
-      // Add two winner stacks
-      await db.stacks.bulkAdd([
-        {
-          id: 'stack-w1',
-          sessionId: session.id,
-          entryType: 'pair',
-          playerIds: [w1.id, w2.id],
-          pool: 'winners',
-          queuedAt: now,
-          status: 'waiting',
-        },
-        {
-          id: 'stack-w2',
-          sessionId: session.id,
-          entryType: 'pair',
-          playerIds: [w3.id, w4.id],
-          pool: 'winners',
-          queuedAt: now + 1,
-          status: 'waiting',
-        },
-      ]);
+      const fullStack = await db.stacks.get(stackId!);
+      expect(fullStack?.playerIds).toHaveLength(4);
 
-      const dispatches = await runAutoDispatch(session.id);
-      expect(dispatches).toHaveLength(1);
-      expect(dispatches[0].team1PlayerIds).toEqual([w1.id, w2.id]);
-      expect(dispatches[0].team2PlayerIds).toEqual([w3.id, w4.id]);
-      expect(dispatches[0].selectionReasons).toContain('Winners Pool Match');
+      const match = await dispatchStack(sessionId, stackId!);
+      expect(match).not.toBeNull();
+      expect(match!.playerIds).toHaveLength(4);
+      expect(match!.status).toBe('in_play');
+
+      const court1 = await db.courts
+        .where('sessionId')
+        .equals(sessionId)
+        .and((c) => c.courtNumber === 1)
+        .first();
+      expect(court1?.status).toBe('in_play');
+      expect(court1?.activeMatchId).toBe(match!.id);
+
+      const stack = await db.stacks.get(stackId!);
+      expect(stack?.status).toBe('dispatched');
     });
 
-    it('dispatches scheduled round robin fixtures in winner-takes-all-round-robin mode', async () => {
-      const session = await startSession({ courtCount: 1, gameMode: 'winner-takes-all-round-robin' });
-      const [p1, p2, p3, p4] = await Promise.all([
-        getOrCreatePlayer('T1A', 'intermediate'),
-        getOrCreatePlayer('T1B', 'intermediate'),
-        getOrCreatePlayer('T2A', 'intermediate'),
-        getOrCreatePlayer('T2B', 'intermediate'),
-      ]);
+    it('returns null for an incomplete stack', async () => {
+      const p1 = await getOrCreatePlayer('Solo A', 'beginner');
+      const p2 = await getOrCreatePlayer('Solo B', 'beginner');
+      await joinSolo(sessionId, p1.id);
+      const stack = await joinSolo(sessionId, p2.id);
 
-      await db.tournamentTeams.bulkAdd([
-        { id: 'team-1', sessionId: session.id, name: 'Team 1', playerIds: [p1.id, p2.id], totalPoints: 0, pointsConceded: 0, wins: 0, losses: 0 },
-        { id: 'team-2', sessionId: session.id, name: 'Team 2', playerIds: [p3.id, p4.id], totalPoints: 0, pointsConceded: 0, wins: 0, losses: 0 },
-      ]);
+      const match = await dispatchStack(sessionId, stack.id);
+      expect(match).toBeNull();
+    });
 
-      await db.tournamentFixtures.add({
-        id: 'fix-1',
-        sessionId: session.id,
-        round: 1,
-        team1Id: 'team-1',
-        team2Id: 'team-2',
-        status: 'scheduled',
-      });
+    it('refuses to double-book players already staged on a court', async () => {
+      const players = [];
+      for (let i = 1; i <= 4; i++) {
+        const p = await getOrCreatePlayer(`S${i}`, 'intermediate');
+        players.push(p);
+        await joinSolo(sessionId, p.id);
+      }
+      const stack = await db.stacks
+        .where('sessionId')
+        .equals(sessionId)
+        .and((s) => s.status === 'waiting')
+        .first();
+      expect(stack?.playerIds).toHaveLength(4);
 
-      const dispatches = await runAutoDispatch(session.id);
-      expect(dispatches).toHaveLength(1);
-      expect(dispatches[0].team1PlayerIds).toEqual([p1.id, p2.id]);
-      expect(dispatches[0].team2PlayerIds).toEqual([p3.id, p4.id]);
+      const staged = await stageCourt(
+        (
+          await db.courts
+            .where('sessionId')
+            .equals(sessionId)
+            .and((c) => c.courtNumber === 1)
+            .first()
+        )!.id
+      );
+      expect(staged?.status).toBe('staged');
 
-      const fixture = await db.tournamentFixtures.get('fix-1');
-      expect(fixture?.status).toBe('in_play');
+      const match = await dispatchStack(sessionId, stack!.id);
+      expect(match).toBeNull();
     });
   });
 });

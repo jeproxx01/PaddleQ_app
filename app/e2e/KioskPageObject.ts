@@ -107,6 +107,35 @@ export class KioskPageObject {
     await this.page.waitForURL(/\/sessions\/[^/]+$/);
   }
 
+  /**
+   * Confirms every `Staged` court (`Start game`) so the matches go In Play and
+   * the audio/visual court call fires. Auto-fill only stages candidates now
+   * (P1 #02), so tests that need a running match call this first.
+   */
+  async startStagedGames(): Promise<void> {
+    // Auto-fill stages candidates asynchronously after the board mounts, so wait
+    // for the grid to appear and the first `Staged` court to render before we
+    // conclude there is nothing to start.
+    await this.page.getByTestId('court-grid').waitFor();
+    const startButtons = this.page.getByRole('button', { name: 'Start game' });
+    await startButtons
+      .first()
+      .waitFor({ state: 'visible', timeout: 3000 })
+      .catch(() => {});
+
+    for (let i = 0; i < 12; i++) {
+      if ((await startButtons.count()) === 0) return;
+      await startButtons.first().click();
+      // Each start mounts a full-screen court-call overlay that blocks taps;
+      // wait for it to appear (the start commits asynchronously) then dismiss.
+      await this.courtCallModal()
+        .first()
+        .waitFor({ state: 'visible', timeout: 3000 })
+        .catch(() => {});
+      await this.dismissAllCourtCalls();
+    }
+  }
+
   async addPlayerInLobby(name: string, skill?: string): Promise<void> {
     await this.page.getByPlaceholder('Player name').fill(name);
     if (skill) {

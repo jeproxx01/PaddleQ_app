@@ -105,6 +105,15 @@ export default function ScorerPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {courts.map((court) => {
             const match = court.activeMatch;
+            const isStaged = court.status === 'staged';
+            const isPaused = court.status === 'paused';
+            const statusLabel = match
+              ? 'In Play'
+              : isStaged
+                ? 'Ready to start'
+                : isPaused
+                  ? 'Paused'
+                  : 'Open';
             return (
               <div
                 key={court.id}
@@ -122,10 +131,12 @@ export default function ScorerPage() {
                     className={`px-2.5 py-1 rounded-full text-xs font-mono font-bold ${
                       match
                         ? 'bg-volt/15 text-volt border border-volt/30'
-                        : 'bg-obsidian-dark text-text-secondary border border-card-border'
+                        : isStaged || isPaused
+                          ? 'bg-tangerine/15 text-tangerine border border-tangerine/30'
+                          : 'bg-obsidian-dark text-text-secondary border border-card-border'
                     }`}
                   >
-                    {match ? 'In Play' : 'Open'}
+                    {statusLabel}
                   </span>
                 </div>
 

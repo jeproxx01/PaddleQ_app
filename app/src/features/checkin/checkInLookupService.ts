@@ -2,6 +2,7 @@ import { db, type QueuePool } from '../../db/db';
 
 export type PlayerQueueState =
   | 'in_play'
+  | 'staged'
   | 'waiting'
   | 'ready_not_queued'
   | 'resting'
@@ -75,7 +76,21 @@ export async function lookupPlayerStatus(
     }
   }
 
-  // 3. Check if player is queued in a waiting stack
+  // 3. Staged on a court: picked as a candidate, waiting for Start game
+  for (const court of courts) {
+    if (court.status === 'staged' && court.stagedAssignment?.playerIds.includes(player.id)) {
+      return {
+        playerId: player.id,
+        playerName: player.name,
+        status: 'staged',
+        courtNumber: court.courtNumber,
+        totalWaitingStacks: waitingStacks.length,
+        totalCourtsInPlay: courtsInPlay.length,
+      };
+    }
+  }
+
+  // 4. Check if player is queued in a waiting stack
   const stackIndex = waitingStacks.findIndex((s) => s.playerIds.includes(player!.id));
   if (stackIndex !== -1) {
     const queuePos = stackIndex + 1;
@@ -95,7 +110,7 @@ export async function lookupPlayerStatus(
     };
   }
 
-  // 4. Check session player check-in state
+  // 5. Check session player check-in state
   const sessionPlayer = await db.sessionPlayers
     .where('sessionId')
     .equals(sessionId)

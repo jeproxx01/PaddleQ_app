@@ -29,12 +29,18 @@ test.describe('Kiosk open-play journey', () => {
     await kiosk.startLiveSession();
     await kiosk.dismissAllCourtCalls();
 
-    // 2 complete foursomes → Courts 1 & 2 auto-dispatch, Courts 3 & 4 stay open
+    // 2 complete foursomes → Courts 1 & 2 stage a candidate (ready to start),
+    // Courts 3 & 4 stay open
     await expect(kiosk.courtGrid()).toBeVisible();
-    await expect(kiosk.courtCard(1)).toContainText('In Play');
-    await expect(kiosk.courtCard(2)).toContainText('In Play');
+    await expect(kiosk.courtCard(1)).toContainText('Ready to start');
+    await expect(kiosk.courtCard(2)).toContainText('Ready to start');
     await expect(kiosk.courtCard(3)).toContainText('Open');
     await expect(kiosk.courtCard(4)).toContainText('Open');
+
+    // Start game confirms the staged lineups → In Play
+    await kiosk.startStagedGames();
+    await expect(kiosk.courtCard(1)).toContainText('In Play');
+    await expect(kiosk.courtCard(2)).toContainText('In Play');
 
     // Sidebar routes render (Show is visited last — it drops the sidebar)
     await kiosk.gotoQueue();
@@ -67,16 +73,23 @@ test.describe('Kiosk open-play journey', () => {
 
     await kiosk.startLiveSession();
     await kiosk.dismissAllCourtCalls();
+    await kiosk.startStagedGames();
 
     // 20 players = 5 foursomes → 4 courts fill, 4 players remain waiting
     await expect(kiosk.courtCard(1)).toContainText('In Play');
     await expect(kiosk.courtCard(4)).toContainText('In Play');
     await expect(page.getByText('Queue (4 waiting)')).toBeVisible();
 
-    // Record 11–8 (Team 1 wins) → Court 1 frees → the waiting stack dispatches
+    // Record 11–8 (Team 1 wins) → Court 1 frees → Auto-fill stages the next
+    // waiting foursome as "ready to start"
     await kiosk.recordScore(1, 11, 8, 1);
     await kiosk.dismissAllCourtCalls();
 
+    await expect(kiosk.courtCard(1)).toContainText('Ready to start');
+    await expect(page.getByText('Queue (0 waiting)')).toBeVisible();
+
+    // Confirming the staged lineup puts the next stack In Play
+    await kiosk.startStagedGames();
     await expect(kiosk.courtCard(1)).toContainText('In Play');
     await expect(page.getByText('Queue (0 waiting)')).toBeVisible();
   });
@@ -90,6 +103,7 @@ test.describe('Kiosk open-play journey', () => {
 
     await kiosk.createSession({ name: 'Audio Test', players: FOURSOME });
     await kiosk.startLiveSession();
+    await kiosk.startStagedGames();
 
     await expect
       .poll(async () => (await kiosk.speechCalls()).length)
@@ -108,6 +122,9 @@ test.describe('Kiosk open-play journey', () => {
     await kiosk.gotoLanding();
     await kiosk.createSession({ name: 'Court Call Test', players: FOURSOME });
     await kiosk.startLiveSession();
+
+    // Auto-fill only stages the foursome; Start game fires the court call.
+    await page.getByRole('button', { name: 'Start game' }).click();
 
     const modal = kiosk.courtCallModal();
     await expect(modal).toBeVisible();

@@ -300,7 +300,27 @@ export default function CheckInPage() {
                   </div>
                 )}
 
-                {/* 3. Ready but not yet queued */}
+                {/* 3. Staged on a court (ready to start) */}
+                {status.status === 'staged' && (
+                  <div className="p-6 rounded-2xl bg-tangerine-950/40 border-2 border-tangerine-500/70 text-center space-y-3 shadow-lg shadow-tangerine-500/10">
+                    <div className="inline-flex p-3 rounded-full bg-tangerine-500/20 text-tangerine">
+                      <Users className="w-8 h-8" />
+                    </div>
+                    <div>
+                      <span className="px-3 py-1 rounded-full bg-tangerine-500/30 text-tangerine font-mono text-xs font-bold uppercase tracking-wider">
+                        Ready to start
+                      </span>
+                      <h2 className="text-3xl font-black text-white mt-2">
+                        Court {status.courtNumber}
+                      </h2>
+                      <p className="text-sm text-tangerine/90 mt-1">
+                        You have been staged — head to the court and wait for the call.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* 4. Ready but not yet queued */}
                 {status.status === 'ready_not_queued' && (
                   <div className="p-6 rounded-2xl bg-card-surface border border-card-border text-center space-y-3">
                     <CheckCircle2 className="w-8 h-8 text-volt mx-auto" />
@@ -311,7 +331,7 @@ export default function CheckInPage() {
                   </div>
                 )}
 
-                {/* 4. Resting */}
+                {/* 5. Resting */}
                 {status.status === 'resting' && (
                   <div className="p-6 rounded-2xl bg-card-surface border border-card-border text-center space-y-3">
                     <Coffee className="w-8 h-8 text-amber-400 mx-auto" />
@@ -322,7 +342,7 @@ export default function CheckInPage() {
                   </div>
                 )}
 
-                {/* 5. Not found / Not here */}
+                {/* 6. Not found / Not here */}
                 {(status.status === 'not_found' || status.status === 'not_here') && (
                   <div className="p-6 rounded-2xl bg-card-surface border border-card-border text-center space-y-3">
                     <AlertCircle className="w-8 h-8 text-red-400 mx-auto" />

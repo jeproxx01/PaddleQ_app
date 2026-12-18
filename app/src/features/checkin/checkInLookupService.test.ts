@@ -74,6 +74,32 @@ describe('checkInLookupService', () => {
     expect(daveStatus.courtNumber).toBe(court!.courtNumber);
   });
 
+  it('identifies players staged on a court as ready to start', async () => {
+    const session = await startSession({ courtCount: 1 });
+    const players = [];
+    for (const name of ['Staged1', 'Staged2', 'Staged3', 'Staged4']) {
+      const p = await getOrCreatePlayer(name, 'intermediate');
+      players.push(p);
+      await joinSolo(session.id, p.id);
+    }
+
+    const court = await db.courts.where('sessionId').equals(session.id).first();
+    await db.courts.update(court!.id, {
+      status: 'staged',
+      stagedAssignment: {
+        playerIds: players.map((p) => p.id),
+        team1PlayerIds: [players[0].id, players[1].id],
+        team2PlayerIds: [players[2].id, players[3].id],
+        selectionReasons: ['Waited longest'],
+        stagedAt: Date.now(),
+      },
+    });
+
+    const status = await lookupPlayerStatus(session.id, 'Staged1');
+    expect(status.status).toBe('staged');
+    expect(status.courtNumber).toBe(court!.courtNumber);
+  });
+
   it('identifies players resting or not here', async () => {
     const session = await startSession({});
     const p1 = await getOrCreatePlayer('RestingPlayer', 'beginner');

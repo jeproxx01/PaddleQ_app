@@ -1,4 +1,5 @@
 import { db, Player, Stack, SkillLevel, Gender } from '../../db/db';
+import { getStagedPlayerIds } from '../courts/courtService';
 
 export interface StackWithPlayers extends Stack {
   players: Player[];
@@ -141,14 +142,29 @@ export async function joinFoursome(
   return newStack;
 }
 
+/**
+ * Waiting stacks in line order, with players resolved.
+ *
+ * Players currently held on a `Staged` court are filtered out: they are no
+ * longer waiting for a court, they are ready to start on one. The underlying
+ * Stack records stay `waiting` until `startStagedCourt` dispatches them, so
+ * disbanding a staged lineup puts its players straight back on the rack.
+ */
 export async function getWaitingStacksWithPlayers(sessionId: string): Promise<StackWithPlayers[]> {
+  const staged = await getStagedPlayerIds(sessionId);
   const stacks = (
     await db.stacks
       .where('sessionId')
       .equals(sessionId)
       .and((s) => s.status === 'waiting')
       .toArray()
-  ).sort((a, b) => a.queuedAt - b.queuedAt);
+  )
+    .sort((a, b) => a.queuedAt - b.queuedAt)
+    .map((stack) => ({
+      ...stack,
+      playerIds: stack.playerIds.filter((id) => !staged.has(id)),
+    }))
+    .filter((stack) => stack.playerIds.length > 0);
 
   const allPlayerIds = Array.from(new Set(stacks.flatMap((s) => s.playerIds)));
   if (allPlayerIds.length === 0) return [];
@@ -160,6 +176,12 @@ export async function getWaitingStacksWithPlayers(sessionId: string): Promise<St
     ...stack,
     players: stack.playerIds.map((id) => playerMap.get(id)!).filter(Boolean),
   }));
+}
+
+/** Players waiting in line and free to be staged (excludes `Staged` courts). */
+export async function getReadyPlayerCount(sessionId: string): Promise<number> {
+  const stacks = await getWaitingStacksWithPlayers(sessionId);
+  return stacks.reduce((sum, s) => sum + s.playerIds.length, 0);
 }
 
 export function computeQueueReadiness(totalWaitingPlayers: number): string {

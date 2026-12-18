@@ -1,10 +1,12 @@
 import { db } from '../../db/db';
-import type { Court, DispatchAudit, EvaluatedFoursome, Match, Player, Session, SkillLevel, Stack } from '../../db/db';
+import type { DispatchAudit, EvaluatedFoursome, Match, Player, SkillLevel, Stack } from '../../db/db';
+import { getStagedPlayerIds } from '../courts/courtService';
 
 /**
  * QMaster Composite Dispatch Engine.
  *
- * Assigns the next eligible Stack to an Open court using a composite ranking:
+ * Ranks the waiting queue for the next candidate foursome using a composite
+ * ranking:
  *   1. Waited Longest (strict FIFO backbone — players outside the first-14
  *      waiting window can never jump ahead),
  *   2. Skill Mix balance (minimizing the tier gap between opposing teams across
@@ -13,8 +15,11 @@ import type { Court, DispatchAudit, EvaluatedFoursome, Match, Player, Session, S
  *   4. No Repeat Opponents (penalizing players who faced each other in the last
  *      2 matches).
  *
- * Team Lock pairs are treated as atomic units: a locked pair is either dispatched
- * together on the same team or not dispatched at all.
+ * Team Lock pairs are treated as atomic units: a locked pair is either chosen
+ * together on the same team or not chosen at all.
+ *
+ * Ranking produces a *candidate*; `features/dispatch/stagingService.ts` stages
+ * that candidate onto an Open court and only `startStagedCourt` commits a Match.
  */
 
 const SKILL_WEIGHT: Record<SkillLevel, number> = {
@@ -46,7 +51,7 @@ export interface FoursomeEvaluation {
   reasons: string[];
 }
 
-interface ScoredFoursome {
+export interface ScoredFoursome {
   players: Player[];
   team1: Player[];
   team2: Player[];
@@ -85,6 +90,21 @@ function respectsTeamLocks(
 
 function pairKey(a: string, b: string): string {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
+/**
+ * Stable identity for a candidate foursome, used to record `Another lineup`
+ * rejections so a rejected lineup is never staged again on the same court.
+ */
+export function candidateKey(playerIds: string[]): string {
+  return [...playerIds].sort().join('|');
+}
+
+/** A foursome is Mixed Doubles when it pairs two male and two female players. */
+export function isMixedDoubles(players: Player[]): boolean {
+  const maleCount = players.filter((p) => p.gender === 'male').length;
+  const femaleCount = players.filter((p) => p.gender === 'female').length;
+  return maleCount === 2 && femaleCount === 2;
 }
 
 function buildRecentPartnerPairs(recent: RecentMatchShape[]): Set<string> {
@@ -282,7 +302,7 @@ function isBetterCandidate(
   return a.opponentNoveltyPenalty < b.opponentNoveltyPenalty;
 }
 
-async function markStacksDispatched(sessionId: string, dispatchedPlayerIds: string[]): Promise<void> {
+export async function markStacksDispatched(sessionId: string, dispatchedPlayerIds: string[]): Promise<void> {
   const dispatched = new Set(dispatchedPlayerIds);
   const waitingStacks = await db.stacks
     .where('sessionId')
@@ -313,167 +333,34 @@ async function markStacksDispatched(sessionId: string, dispatchedPlayerIds: stri
   }
 }
 
-async function dispatchNextTournamentFixture(
-  sessionId: string,
-  targetCourt: Court
-): Promise<Match[]> {
-  const scheduledFixtures = (
-    await db.tournamentFixtures.where('sessionId').equals(sessionId).toArray()
-  )
-    .filter((f) => f.status === 'scheduled')
-    .sort((a, b) => a.round - b.round);
-
-  if (scheduledFixtures.length === 0) return [];
-
-  const activeMatches = (
-    await db.matches.where('sessionId').equals(sessionId).toArray()
-  ).filter((m) => m.status === 'in_play');
-  const activePlayerIds = new Set(activeMatches.flatMap((m) => m.playerIds));
-
-  for (const fixture of scheduledFixtures) {
-    const team1 = await db.tournamentTeams.get(fixture.team1Id);
-    const team2 = await db.tournamentTeams.get(fixture.team2Id);
-    if (!team1 || !team2) continue;
-
-    const hasActivePlayer = [...team1.playerIds, ...team2.playerIds].some((pid) =>
-      activePlayerIds.has(pid)
-    );
-    if (hasActivePlayer) continue;
-
-    const allPids = [...team1.playerIds, ...team2.playerIds];
-    const players = await db.players.where('id').anyOf(allPids).toArray();
-    const now = Date.now();
-
-    const match: Match = {
-      id: crypto.randomUUID(),
-      sessionId,
-      courtId: targetCourt.id,
-      gameMode: 'winner-takes-all-round-robin',
-      playerIds: allPids,
-      team1PlayerIds: [...team1.playerIds],
-      team2PlayerIds: [...team2.playerIds],
-      consecutiveWins: 0,
-      selectionReasons: [`Round ${fixture.round} Tournament Fixture`, `${team1.name} vs ${team2.name}`],
-      mixedDoubles: false,
-      status: 'in_play',
-      startedAt: now,
-    };
-
-    await db.matches.add(match);
-    await db.courts.update(targetCourt.id, {
-      status: 'in_play',
-      activeMatchId: match.id,
-      updatedAt: now,
-    });
-    await db.tournamentFixtures.update(fixture.id, {
-      status: 'in_play',
-      courtId: targetCourt.id,
-      matchId: match.id,
-    });
-
-    await Promise.all(
-      players.map((p) => db.players.update(p.id, { gamesPlayed: (p.gamesPlayed ?? 0) + 1 }))
-    );
-
-    return [match];
-  }
-
-  return [];
-}
-
-async function dispatchPoolMatch(
-  sessionId: string,
-  session: Session,
-  targetCourt: Court,
-  waitingStacks: Stack[],
-  pool: 'winners' | 'losers'
-): Promise<Match | null> {
-  const poolStacks = waitingStacks.filter(
-    (s) => s.pool === pool && s.playerIds.length === 2 && s.status === 'waiting'
-  );
-  if (poolStacks.length < 2) return null;
-
-  const stack1 = poolStacks[0];
-  const stack2 = poolStacks[1];
-
-  const pids = [...stack1.playerIds, ...stack2.playerIds];
-  const players = await db.players.where('id').anyOf(pids).toArray();
-  const now = Date.now();
-
-  const match: Match = {
-    id: crypto.randomUUID(),
-    sessionId,
-    courtId: targetCourt.id,
-    gameMode: 'winner-vs-loser-pools',
-    playerIds: pids,
-    team1PlayerIds: [...stack1.playerIds],
-    team2PlayerIds: [...stack2.playerIds],
-    consecutiveWins: 0,
-    selectionReasons: [
-      pool === 'winners' ? 'Winners Pool Match' : 'Losers Pool Match',
-      REASON_WAITED_LONGEST,
-    ],
-    mixedDoubles: false,
-    status: 'in_play',
-    startedAt: now,
-  };
-
-  await db.matches.add(match);
-  await db.courts.update(targetCourt.id, {
-    status: 'in_play',
-    activeMatchId: match.id,
-    updatedAt: now,
-  });
-
-  await db.stacks.update(stack1.id, { status: 'dispatched' });
-  await db.stacks.update(stack2.id, { status: 'dispatched' });
-
-  await Promise.all(
-    players.map((p) => db.players.update(p.id, { gamesPlayed: (p.gamesPlayed ?? 0) + 1 }))
-  );
-
-  return match;
+export interface QueueContext {
+  units: QueueUnit[];
+  teamLockPairs: [string, string][];
+  recentMatches: RecentMatchShape[];
 }
 
 /**
- * Evaluates the session queue and dispatches a single foursome to the first Open
- * court. Returns the created Match (or an empty array when no dispatch is possible).
+ * Flattens the waiting queue into FIFO-ordered candidate units (Team Lock pairs
+ * stay atomic) and loads the recent-match shapes used for novelty scoring.
+ *
+ * Players already held on another `Staged` court are excluded so a staged
+ * foursome can never be composed twice; a Team Lock whose other half is staged
+ * is skipped as a unit.
  */
-export async function runAutoDispatch(sessionId: string): Promise<Match[]> {
-  const session = await db.sessions.get(sessionId);
-  if (!session) return [];
-
-  const openCourts = (await db.courts.where('sessionId').equals(sessionId).toArray())
-    .filter((c) => c.status === 'open')
-    .sort((a, b) => a.courtNumber - b.courtNumber);
-
-  if (openCourts.length === 0) return [];
-
-  // Tournament mode dispatches from pre-generated round robin fixtures
-  if (session.gameMode === 'winner-takes-all-round-robin') {
-    return dispatchNextTournamentFixture(sessionId, openCourts[0]);
-  }
-
+export async function buildQueueContext(
+  sessionId: string,
+  excludePlayerIds: Set<string> = new Set()
+): Promise<QueueContext> {
   const waitingStacks = (await db.stacks.where('sessionId').equals(sessionId).toArray())
     .filter((s) => s.status === 'waiting')
     .sort((a, b) => a.queuedAt - b.queuedAt);
 
-  if (waitingStacks.length === 0) return [];
-
-  // In Winner vs Loser Pools, check for pair-vs-pair in Winners or Losers pool first
-  if (session.gameMode === 'winner-vs-loser-pools') {
-    const winnersMatch = await dispatchPoolMatch(sessionId, session, openCourts[0], waitingStacks, 'winners');
-    if (winnersMatch) return [winnersMatch];
-
-    const losersMatch = await dispatchPoolMatch(sessionId, session, openCourts[0], waitingStacks, 'losers');
-    if (losersMatch) return [losersMatch];
-  }
-
-  const allPlayerIds = Array.from(new Set(waitingStacks.flatMap((s) => s.playerIds)));
+  const allPlayerIds = Array.from(
+    new Set(waitingStacks.flatMap((s) => s.playerIds.filter((id) => !excludePlayerIds.has(id))))
+  );
   const players = await db.players.where('id').anyOf(allPlayerIds).toArray();
   const playerMap = new Map(players.map((p) => [p.id, p]));
 
-  // Flatten waiting stacks into FIFO-ordered units; Team Lock pairs stay atomic.
   const units: QueueUnit[] = [];
   const teamLockPairs: [string, string][] = [];
 
@@ -491,6 +378,14 @@ export async function runAutoDispatch(sessionId: string): Promise<Match[]> {
 
       if (lockedSet?.has(id)) {
         const pairIds = stack.playerIds.slice(i, i + 2);
+
+        // Atomic pair: if either half is held on another Staged court, the
+        // lock cannot be honoured, so neither half enters the pool here.
+        if (pairIds.some((pid) => excludePlayerIds.has(pid))) {
+          i += 2;
+          continue;
+        }
+
         const pairPlayers = pairIds
           .map((pid) => playerMap.get(pid))
           .filter((p): p is Player => Boolean(p));
@@ -503,42 +398,65 @@ export async function runAutoDispatch(sessionId: string): Promise<Match[]> {
           if (p) units.push({ players: [p], queuedAt: stack.queuedAt, isLockedPair: false });
         }
         i += 2;
-      } else {
+      } else if (!excludePlayerIds.has(id)) {
         const p = playerMap.get(id);
         if (p) units.push({ players: [p], queuedAt: stack.queuedAt, isLockedPair: false });
+        i += 1;
+      } else {
         i += 1;
       }
     }
   }
 
-  const totalWaiting = units.reduce((sum, u) => sum + u.players.length, 0);
-  if (totalWaiting < MIN_PLAYERS_PER_COURT) return [];
-
-  // Sliding window: the first up-to-14 waiting players, never splitting atomic units.
-  const windowPlayers: Player[] = [];
-  for (const unit of units) {
-    if (windowPlayers.length + unit.players.length > WINDOW_SIZE) break;
-    windowPlayers.push(...unit.players);
-  }
-
-  const fifoIndex = new Map<string, number>();
-  windowPlayers.forEach((p, idx) => fifoIndex.set(p.id, idx));
-
   const recentMatches = (await db.matches.where('sessionId').equals(sessionId).toArray())
     .sort((a, b) => b.startedAt - a.startedAt)
     .slice(0, RECENT_MATCH_COUNT)
     .map((m) => ({ team1PlayerIds: m.team1PlayerIds, team2PlayerIds: m.team2PlayerIds }));
-  const recentPartnerPairs = buildRecentPartnerPairs(recentMatches);
-  const recentOpponentPairs = buildRecentOpponentPairs(recentMatches);
+
+  return { units, teamLockPairs, recentMatches };
+}
+
+export interface CandidateChoice {
+  scored: ScoredFoursome;
+  evaluated: EvaluatedFoursome[];
+  candidatePoolSize: number;
+}
+
+/**
+ * Picks the best candidate foursome from a queue context using the composite
+ * ranking (FIFO → skill mix → new partners → no repeat opponents), skipping
+ * every foursome whose key appears in `rejectedKeys` (`Another lineup`).
+ */
+export function selectBestCandidate(
+  ctx: QueueContext,
+  rejectedKeys: Set<string> = new Set()
+): CandidateChoice | null {
+  // Sliding window: the first up-to-14 waiting players, never splitting atomic units.
+  const windowPlayers: Player[] = [];
+  for (const unit of ctx.units) {
+    if (windowPlayers.length + unit.players.length > WINDOW_SIZE) break;
+    windowPlayers.push(...unit.players);
+  }
+
+  if (windowPlayers.length < MIN_PLAYERS_PER_COURT) return null;
+
+  const recentPartnerPairs = buildRecentPartnerPairs(ctx.recentMatches);
+  const recentOpponentPairs = buildRecentOpponentPairs(ctx.recentMatches);
 
   let best: (ScoredFoursome & { fifoScore: number }) | null = null;
   const evaluated: EvaluatedFoursome[] = [];
 
   for (const idxCombo of combinationsOfIndices(windowPlayers.length, MIN_PLAYERS_PER_COURT)) {
     const comboPlayers = idxCombo.map((i) => windowPlayers[i]);
-    if (splitsLockedPair(comboPlayers, teamLockPairs)) continue;
+    if (splitsLockedPair(comboPlayers, ctx.teamLockPairs)) continue;
+    if (rejectedKeys.has(candidateKey(comboPlayers.map((p) => p.id)))) continue;
 
-    const scored = scoreFoursome(comboPlayers, recentPartnerPairs, recentOpponentPairs, teamLockPairs);
+    const scored = scoreFoursome(
+      comboPlayers,
+      recentPartnerPairs,
+      recentOpponentPairs,
+      ctx.teamLockPairs
+    );
     const fifoScore = idxCombo.reduce((sum, i) => sum + i, 0);
     const candidate = { ...scored, fifoScore };
 
@@ -552,53 +470,22 @@ export async function runAutoDispatch(sessionId: string): Promise<Match[]> {
     if (!best || isBetterCandidate(candidate, best)) best = candidate;
   }
 
-  if (!best) return [];
+  if (!best) return null;
 
-  const targetCourt = openCourts[0];
-  const now = Date.now();
+  return { scored: best, evaluated, candidatePoolSize: windowPlayers.length };
+}
 
-  const maleCount = best.players.filter((p) => p.gender === 'male').length;
-  const femaleCount = best.players.filter((p) => p.gender === 'female').length;
-  const mixedDoubles = maleCount === 2 && femaleCount === 2;
-
-  const selectionReasons = [REASON_WAITED_LONGEST, ...best.reasons];
-  const auditTrail: DispatchAudit = {
-    timestamp: now,
-    candidatePoolSize: windowPlayers.length,
+/** Builds the Audit Trail for a candidate chosen by `selectBestCandidate`. */
+export function buildAuditTrail(
+  choice: CandidateChoice,
+  selectionReasons: string[]
+): DispatchAudit {
+  return {
+    timestamp: Date.now(),
+    candidatePoolSize: choice.candidatePoolSize,
     criteria: selectionReasons,
-    evaluated,
+    evaluated: choice.evaluated,
   };
-
-  const match: Match = {
-    id: crypto.randomUUID(),
-    sessionId,
-    courtId: targetCourt.id,
-    gameMode: session.gameMode,
-    playerIds: best.players.map((p) => p.id),
-    team1PlayerIds: best.team1.map((p) => p.id),
-    team2PlayerIds: best.team2.map((p) => p.id),
-    consecutiveWins: 0,
-    selectionReasons,
-    mixedDoubles,
-    status: 'in_play',
-    auditTrail,
-    startedAt: now,
-  };
-
-  await db.matches.add(match);
-  await db.courts.update(targetCourt.id, {
-    status: 'in_play',
-    activeMatchId: match.id,
-    updatedAt: now,
-  });
-
-  await Promise.all(
-    best.players.map((p) => db.players.update(p.id, { gamesPlayed: (p.gamesPlayed ?? 0) + 1 }))
-  );
-
-  await markStacksDispatched(sessionId, match.playerIds);
-
-  return [match];
 }
 
 /**
@@ -627,14 +514,14 @@ export async function dispatchStack(sessionId: string, stackId: string): Promise
     .filter((p): p is Player => Boolean(p));
   if (four.length !== MIN_PLAYERS_PER_COURT) return null;
 
+  // Never double-book a foursome already held on a Staged court.
+  const stagedIds = await getStagedPlayerIds(sessionId);
+  if (four.some((p) => stagedIds.has(p.id))) return null;
+
   const teamLockPairs = stack.teamLockPlayerIds ? [stack.teamLockPlayerIds] : [];
   const evaluation = evaluateCandidateFoursomes(four, [], teamLockPairs);
 
   const now = Date.now();
-  const maleCount = four.filter((p) => p.gender === 'male').length;
-  const femaleCount = four.filter((p) => p.gender === 'female').length;
-  const mixedDoubles = maleCount === 2 && femaleCount === 2;
-
   const selectionReasons = [REASON_WAITED_LONGEST, ...evaluation.reasons];
   const match: Match = {
     id: crypto.randomUUID(),
@@ -646,7 +533,7 @@ export async function dispatchStack(sessionId: string, stackId: string): Promise
     team2PlayerIds: evaluation.team2.map((p) => p.id),
     consecutiveWins: 0,
     selectionReasons,
-    mixedDoubles,
+    mixedDoubles: isMixedDoubles(four),
     status: 'in_play',
     startedAt: now,
   };
@@ -655,6 +542,8 @@ export async function dispatchStack(sessionId: string, stackId: string): Promise
   await db.courts.update(openCourt.id, {
     status: 'in_play',
     activeMatchId: match.id,
+    stagedAssignment: undefined,
+    rejectedCandidateKeys: undefined,
     updatedAt: now,
   });
   await db.stacks.update(stackId, { status: 'dispatched' });

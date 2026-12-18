@@ -58,7 +58,13 @@ function reasonMeta(reason: string): ReasonMeta {
 
 export function WhyTheseFourModal({ court, onClose }: WhyTheseFourModalProps) {
   const match = court.activeMatch;
-  if (!match) return null;
+  const staged = court.staged;
+  if (!match && !staged) return null;
+
+  const team1 = match?.team1 ?? staged?.team1 ?? [];
+  const team2 = match?.team2 ?? staged?.team2 ?? [];
+  const selectionReasons = match?.selectionReasons ?? staged?.assignment.selectionReasons ?? [];
+  const isDraft = Boolean(!match && staged);
 
   return (
     <div
@@ -81,7 +87,8 @@ export function WhyTheseFourModal({ court, onClose }: WhyTheseFourModalProps) {
                 Why these 4?
               </h2>
               <p className="text-xs text-text-secondary font-mono">
-                Court {court.courtNumber} · Match selection criteria
+                Court {court.courtNumber} ·{' '}
+                {isDraft ? 'Staged lineup criteria' : 'Match selection criteria'}
               </p>
             </div>
           </div>
@@ -99,18 +106,22 @@ export function WhyTheseFourModal({ court, onClose }: WhyTheseFourModalProps) {
         <div className="my-5 space-y-2">
           <div className="flex items-center justify-between p-3 rounded-xl bg-obsidian-dark/70 border border-card-border/40 text-sm">
             <span className="font-semibold text-white">
-              {match.team1.map((p) => p.name).join(' & ') || 'Team 1'}
+              {team1.map((p) => p.name).join(' & ') || 'Team 1'}
             </span>
-            <span className="text-xs font-mono text-cyan/80">Team 1</span>
+            <span className="text-xs font-mono text-cyan/80">
+              {isDraft ? 'Team A' : 'Team 1'}
+            </span>
           </div>
           <div className="text-center text-[11px] font-bold tracking-widest text-text-secondary">
             VS
           </div>
           <div className="flex items-center justify-between p-3 rounded-xl bg-obsidian-dark/70 border border-card-border/40 text-sm">
             <span className="font-semibold text-white">
-              {match.team2.map((p) => p.name).join(' & ') || 'Team 2'}
+              {team2.map((p) => p.name).join(' & ') || 'Team 2'}
             </span>
-            <span className="text-xs font-mono text-volt/80">Team 2</span>
+            <span className="text-xs font-mono text-volt/80">
+              {isDraft ? 'Team B' : 'Team 2'}
+            </span>
           </div>
         </div>
 
@@ -119,12 +130,12 @@ export function WhyTheseFourModal({ court, onClose }: WhyTheseFourModalProps) {
           <h3 className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
             Selection criteria
           </h3>
-          {match.selectionReasons.length === 0 ? (
+          {selectionReasons.length === 0 ? (
             <p className="text-sm text-text-secondary">
               No criteria recorded for this match.
             </p>
           ) : (
-            match.selectionReasons.map((reason) => {
+            selectionReasons.map((reason) => {
               const meta = reasonMeta(reason);
               return (
                 <div

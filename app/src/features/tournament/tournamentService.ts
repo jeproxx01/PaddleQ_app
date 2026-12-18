@@ -176,6 +176,55 @@ export async function recordTournamentResult(
   await applyFixtureResultToTeam(fixture.team2Id, score2, score1, 1);
 }
 
+export interface ScheduledFixturePreview {
+  id: string;
+  round: number;
+  team1Name: string;
+  team2Name: string;
+  team1PlayerNames: string[];
+  team2PlayerNames: string[];
+}
+
+/**
+ * The upcoming (still `scheduled`) Round Robin fixtures for the Queue Drawer
+ * (`Winner Takes All` mode), ordered by round. Each fixture resolves its two
+ * team names and player names for display.
+ */
+export async function getScheduledFixtures(
+  sessionId: string
+): Promise<ScheduledFixturePreview[]> {
+  const fixtures = (await db.tournamentFixtures.where('sessionId').equals(sessionId).toArray())
+    .filter((f) => f.status === 'scheduled')
+    .sort((a, b) => a.round - b.round);
+
+  if (fixtures.length === 0) return [];
+
+  const teamIds = Array.from(
+    new Set(fixtures.flatMap((f) => [f.team1Id, f.team2Id]))
+  );
+  const teams = await db.tournamentTeams.where('id').anyOf(teamIds).toArray();
+  const teamMap = new Map(teams.map((t) => [t.id, t]));
+
+  const playerIds = Array.from(new Set(teams.flatMap((t) => t.playerIds)));
+  const players = await db.players.where('id').anyOf(playerIds).toArray();
+  const playerMap = new Map(players.map((p) => [p.id, p]));
+
+  return fixtures.map((f) => {
+    const team1 = teamMap.get(f.team1Id);
+    const team2 = teamMap.get(f.team2Id);
+    const names = (ids: string[]) =>
+      ids.map((id) => playerMap.get(id)?.name ?? 'Player');
+    return {
+      id: f.id,
+      round: f.round,
+      team1Name: team1?.name ?? 'Team 1',
+      team2Name: team2?.name ?? 'Team 2',
+      team1PlayerNames: names(team1?.playerIds ?? []),
+      team2PlayerNames: names(team2?.playerIds ?? []),
+    };
+  });
+}
+
 /**
  * Returns tournament leaderboard ranked by:
  * 1. Total Points Scored (descending)

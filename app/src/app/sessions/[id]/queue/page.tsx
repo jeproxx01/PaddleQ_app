@@ -13,14 +13,8 @@ import type { StackWithPlayers } from '@/features/queue/queueService';
 
 export default function QueuePage() {
   const sessionId = useSessionId();
-  const { session, stacks, calls, loading, refresh } = useSessionBoard(sessionId);
-  const [callIndex, setCallIndex] = useState(0);
+  const { session, stacks, loading, refresh } = useSessionBoard(sessionId);
   const [manualCall, setManualCall] = useState<CourtCall | null>(null);
-  const [prevCalls, setPrevCalls] = useState(calls);
-  if (prevCalls !== calls) {
-    setPrevCalls(calls);
-    setCallIndex(0);
-  }
 
   if (loading) {
     return (
@@ -65,15 +59,6 @@ export default function QueuePage() {
         onQueueUpdated={refresh}
         onStartStack={handleStartStack}
       />
-
-      {calls.length > 0 && callIndex < calls.length && (
-        <CourtCallModal
-          key={calls[callIndex].id}
-          courtNumber={calls[callIndex].courtNumber}
-          playerNames={calls[callIndex].playerNames}
-          onDismiss={() => setCallIndex((i) => i + 1)}
-        />
-      )}
 
       {manualCall && (
         <CourtCallModal

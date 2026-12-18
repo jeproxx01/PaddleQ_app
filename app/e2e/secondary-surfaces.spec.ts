@@ -19,6 +19,7 @@ test.describe('secondary surfaces', () => {
     await kiosk.createSession({ name: 'QR Check-in Test', players: ['Alex', 'Dana', 'Sam', 'Priya'] });
     await kiosk.startLiveSession();
     await kiosk.dismissAllCourtCalls();
+    await kiosk.startStagedGames();
 
     // Queue → Check-In QR modal
     await kiosk.gotoQueue();
@@ -53,6 +54,7 @@ test.describe('secondary surfaces', () => {
     await kiosk.createSession({ name: 'Broadcast Test', players: ['Alex', 'Dana', 'Sam', 'Priya'] });
     await kiosk.startLiveSession();
     await kiosk.dismissAllCourtCalls();
+    await kiosk.startStagedGames();
 
     await kiosk.gotoShow();
     await expect(page.getByText('Live Broadcast')).toBeVisible();
@@ -103,6 +105,7 @@ test.describe('secondary surfaces', () => {
     await kiosk.createSession({ name: 'Recap Export Test', players: ['Alex', 'Dana', 'Sam', 'Priya'] });
     await kiosk.startLiveSession();
     await kiosk.dismissAllCourtCalls();
+    await kiosk.startStagedGames();
 
     await kiosk.recordScore(1, 11, 8, 1);
     await kiosk.gotoSummary();

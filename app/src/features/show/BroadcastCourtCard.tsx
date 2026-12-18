@@ -24,7 +24,10 @@ interface BroadcastCourtCardProps {
 export function BroadcastCourtCard({ court }: BroadcastCourtCardProps) {
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const isInPlay = court.status === 'in_play' && Boolean(court.activeMatch);
+  const isStaged = court.status === 'staged' && Boolean(court.staged);
+  const isPaused = court.status === 'paused';
   const match = court.activeMatch;
+  const staged = court.staged;
 
   useEffect(() => {
     if (!isInPlay || !match?.startedAt) {
@@ -52,7 +55,9 @@ export function BroadcastCourtCard({ court }: BroadcastCourtCardProps) {
           ? isStalled
             ? 'border-tangerine/60 shadow-tangerine/10'
             : 'border-cyan/40 shadow-cyan/5'
-          : 'border-card-border'
+          : isStaged || isPaused
+            ? 'border-tangerine/40 shadow-tangerine/5'
+            : 'border-card-border'
       }`}
       data-testid={`broadcast-court-${court.courtNumber}`}
     >
@@ -65,6 +70,16 @@ export function BroadcastCourtCard({ court }: BroadcastCourtCardProps) {
           <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-cyan/15 text-cyan border border-cyan/40 text-sm font-mono font-bold uppercase tracking-wider">
             <span className="w-2.5 h-2.5 rounded-full bg-cyan animate-pulse" />
             In Play
+          </div>
+        ) : isStaged ? (
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-tangerine/15 text-tangerine border border-tangerine/40 text-sm font-mono font-bold uppercase tracking-wider">
+            <span className="w-2.5 h-2.5 rounded-full bg-tangerine" />
+            Ready to start
+          </div>
+        ) : isPaused ? (
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-tangerine/15 text-tangerine border border-tangerine/40 text-sm font-mono font-bold uppercase tracking-wider">
+            <span className="w-2.5 h-2.5 rounded-full bg-tangerine" />
+            Court paused
           </div>
         ) : (
           <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-obsidian-dark text-text-secondary border border-card-border text-sm font-mono uppercase tracking-wider">
@@ -112,6 +127,35 @@ export function BroadcastCourtCard({ court }: BroadcastCourtCardProps) {
               </div>
             )}
           </div>
+        ) : isStaged && staged ? (
+          <div key={staged.assignment.stagedAt} className="space-y-3 rounded-xl animate-dispatch-enter">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between p-3 rounded-xl bg-obsidian-dark/70 border border-card-border/40">
+                <span className="font-bold text-lg text-white truncate">
+                  {staged.team1.map((p) => p.name).join(' & ') || 'Team A'}
+                </span>
+                <span className="text-xs font-mono text-cyan/80 ml-2">Team A</span>
+              </div>
+
+              <div className="text-center text-xs font-bold tracking-widest text-text-secondary">
+                VS
+              </div>
+
+              <div className="flex items-center justify-between p-3 rounded-xl bg-obsidian-dark/70 border border-card-border/40">
+                <span className="font-bold text-lg text-white truncate">
+                  {staged.team2.map((p) => p.name).join(' & ') || 'Team B'}
+                </span>
+                <span className="text-xs font-mono text-volt/80 ml-2">Team B</span>
+              </div>
+            </div>
+          </div>
+        ) : isPaused ? (
+          <div className="h-full min-h-[100px] flex flex-col items-center justify-center text-center p-4 rounded-xl border border-dashed border-tangerine/40 bg-tangerine/5">
+            <span className="text-lg font-semibold text-tangerine">Court paused</span>
+            <span className="text-sm text-text-secondary/70 mt-1">
+              Held out of auto-fill rotation
+            </span>
+          </div>
         ) : (
           <div className="h-full min-h-[100px] flex flex-col items-center justify-center text-center p-4 rounded-xl border border-dashed border-card-border/60 bg-obsidian-dark/30">
             <span className="text-lg font-semibold text-text-secondary">
@@ -143,7 +187,7 @@ export function BroadcastCourtCard({ court }: BroadcastCourtCardProps) {
           </div>
         ) : (
           <div className="flex items-center gap-2 text-sm text-text-secondary font-mono">
-            <span>Standby</span>
+            <span>{isStaged ? 'Ready to start' : isPaused ? 'Paused' : 'Standby'}</span>
             <span>00:00</span>
           </div>
         )}

@@ -22,6 +22,7 @@ test.describe('offline reliability', () => {
     });
     await kiosk.startLiveSession();
     await kiosk.dismissAllCourtCalls();
+    await kiosk.startStagedGames();
 
     await expect(kiosk.courtCard(1)).toContainText('In Play');
     await expect(kiosk.courtCard(2)).toContainText('In Play');
@@ -49,6 +50,7 @@ test.describe('offline reliability', () => {
     });
     await kiosk.startLiveSession();
     await kiosk.dismissAllCourtCalls();
+    await kiosk.startStagedGames();
 
     await expect(kiosk.courtCard(1)).toContainText('In Play');
 

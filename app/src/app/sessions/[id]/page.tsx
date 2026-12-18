@@ -4,28 +4,50 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Volume2, VolumeX, Activity, RefreshCw, Users } from 'lucide-react';
+import { db } from '@/db/db';
 import { endSession } from '@/features/session/sessionService';
 import { useSessionBoard } from '@/features/session/useSessionBoard';
 import { useSessionId } from '@/features/layout/SessionContext';
 import { CourtGrid } from '@/features/courts/CourtGrid';
+import { QueueDrawer } from '@/features/command-center/QueueDrawer';
 import { CourtCallModal } from '@/features/courts/CourtCallModal';
+import { PlayerPickModal } from '@/features/courts/PlayerPickModal';
 import { WhyTheseFourModal } from '@/features/dispatch/WhyTheseFourModal';
 import { ScorekeeperModal } from '@/features/scoring/ScorekeeperModal';
 import { TournamentLeaderboard } from '@/features/tournament/TournamentLeaderboard';
+import {
+  cycleCandidateLineup,
+  disbandStagedCourt,
+  lockStagedPairs,
+  pauseCourt,
+  resumeCourt,
+  stageCourt,
+  stageManualFoursome,
+  startStagedCourt,
+  swapStagedPlayer,
+} from '@/features/dispatch/stagingService';
+import { announceCourtAssignments, type CourtCall } from '@/shared/audio';
 import { GAME_MODE_LABELS } from '@/shared/display';
 import type { CourtWithMatch } from '@/features/courts/courtService';
+
+interface PickTarget {
+  court: CourtWithMatch;
+  mode: 'pick' | 'swap';
+}
 
 export default function CourtsPage() {
   const router = useRouter();
   const sessionId = useSessionId();
 
-  const { session, courts, stacks, calls, loading, refresh } = useSessionBoard(sessionId);
+  const { session, courts, stacks, loading, refresh } = useSessionBoard(sessionId);
   const [whyTheseFourCourt, setWhyTheseFourCourt] = useState<CourtWithMatch | null>(null);
   const [scoreCourt, setScoreCourt] = useState<CourtWithMatch | null>(null);
+  const [pickTarget, setPickTarget] = useState<PickTarget | null>(null);
+  const [courtCalls, setCourtCalls] = useState<CourtCall[]>([]);
   const [callIndex, setCallIndex] = useState(0);
-  const [prevCalls, setPrevCalls] = useState(calls);
-  if (prevCalls !== calls) {
-    setPrevCalls(calls);
+  const [prevCalls, setPrevCalls] = useState(courtCalls);
+  if (prevCalls !== courtCalls) {
+    setPrevCalls(courtCalls);
     setCallIndex(0);
   }
 
@@ -47,6 +69,87 @@ export default function CourtsPage() {
   };
 
   const waitingPlayers = stacks.reduce((n, s) => n + s.playerIds.length, 0);
+
+  // Recompute the drawer's previews whenever a court status, staged lineup, or
+  // waiting stack membership changes. Also flips when a match completes (the
+  // freed court's status changes), keeping repeat-matchup warnings fresh.
+  const refreshKey = [
+    courts
+      .map(
+        (c) =>
+          `${c.id}:${c.status}:${c.stagedAssignment?.stagedAt ?? ''}:${c.activeMatchId ?? ''}`
+      )
+      .join('|'),
+    stacks.map((s) => `${s.id}:${s.playerIds.join(',')}`).join('|'),
+  ].join('::');
+
+  /** Start game: commit the staged lineup, then fire the audio court call. */
+  const handleStartGame = async (court: CourtWithMatch) => {
+    const match = await startStagedCourt(court.id);
+    if (!match) {
+      await refresh();
+      return;
+    }
+
+    const courtRow = await db.courts.get(match.courtId);
+    const players = await db.players.where('id').anyOf(match.playerIds).toArray();
+    const playerMap = new Map(players.map((p) => [p.id, p]));
+    const call: CourtCall = {
+      id: match.id,
+      courtNumber: courtRow?.courtNumber ?? 0,
+      playerNames: match.playerIds.map((id) => playerMap.get(id)?.name ?? 'Player'),
+    };
+
+    if (session.audioEnabled) {
+      announceCourtAssignments([call]);
+    }
+    setCourtCalls((current) => [...current, call]);
+    await refresh();
+  };
+
+  const handleFill = async (court: CourtWithMatch) => {
+    await stageCourt(court.id);
+    await refresh();
+  };
+
+  const handleAnotherLineup = async (court: CourtWithMatch) => {
+    await cycleCandidateLineup(court.id);
+    await refresh();
+  };
+
+  const handleDisband = async (court: CourtWithMatch) => {
+    await disbandStagedCourt(court.id);
+    await refresh();
+  };
+
+  const handlePause = async (court: CourtWithMatch) => {
+    await pauseCourt(court.id);
+    await refresh();
+  };
+
+  const handleResume = async (court: CourtWithMatch) => {
+    await resumeCourt(court.id);
+    await refresh();
+  };
+
+  const handleLockPairs = async (court: CourtWithMatch) => {
+    await lockStagedPairs(court.id);
+    await refresh();
+  };
+
+  const handleConfirmPick = async (playerIds: string[]) => {
+    if (!pickTarget) return;
+    await stageManualFoursome(pickTarget.court.id, playerIds);
+    setPickTarget(null);
+    await refresh();
+  };
+
+  const handleSwapPlayer = async (outPlayerId: string, inPlayerId: string) => {
+    if (!pickTarget) return;
+    await swapStagedPlayer(pickTarget.court.id, outPlayerId, inPlayerId);
+    setPickTarget(null);
+    await refresh();
+  };
 
   return (
     <div className="min-h-full flex flex-col">
@@ -109,15 +212,48 @@ export default function CourtsPage() {
           </Link>
         </div>
 
-        <CourtGrid
-          courts={courts}
-          onWhyTheseFour={setWhyTheseFourCourt}
-          onRecordScore={setScoreCourt}
-        />
+        <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[65fr_35fr] gap-6 items-start">
+          <div className="min-w-0">
+            <CourtGrid
+              courts={courts}
+              readyPlayerCount={waitingPlayers}
+              onWhyTheseFour={setWhyTheseFourCourt}
+              onRecordScore={setScoreCourt}
+              onStartGame={handleStartGame}
+              onFill={handleFill}
+              onAnotherLineup={handleAnotherLineup}
+              onChangePlayers={(court) => setPickTarget({ court, mode: 'swap' })}
+              onPickPlayers={(court) => setPickTarget({ court, mode: 'pick' })}
+              onPause={handlePause}
+              onResume={handleResume}
+              onDisband={handleDisband}
+              onLockPairs={handleLockPairs}
+            />
+          </div>
+
+          <div className="min-w-0 xl:sticky xl:top-6">
+            <QueueDrawer
+              sessionId={sessionId}
+              gameMode={session.gameMode}
+              stacks={stacks}
+              refreshKey={refreshKey}
+            />
+          </div>
+        </div>
       </main>
 
       {whyTheseFourCourt && (
         <WhyTheseFourModal court={whyTheseFourCourt} onClose={() => setWhyTheseFourCourt(null)} />
+      )}
+
+      {pickTarget && (
+        <PlayerPickModal
+          court={pickTarget.court}
+          mode={pickTarget.mode}
+          onClose={() => setPickTarget(null)}
+          onConfirm={handleConfirmPick}
+          onSwap={handleSwapPlayer}
+        />
       )}
 
       {scoreCourt && (
@@ -129,11 +265,11 @@ export default function CourtsPage() {
         />
       )}
 
-      {calls.length > 0 && callIndex < calls.length && (
+      {courtCalls.length > 0 && callIndex < courtCalls.length && (
         <CourtCallModal
-          key={calls[callIndex].id}
-          courtNumber={calls[callIndex].courtNumber}
-          playerNames={calls[callIndex].playerNames}
+          key={courtCalls[callIndex].id}
+          courtNumber={courtCalls[callIndex].courtNumber}
+          playerNames={courtCalls[callIndex].playerNames}
           onDismiss={() => setCallIndex((i) => i + 1)}
         />
       )}

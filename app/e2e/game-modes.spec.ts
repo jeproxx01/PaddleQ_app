@@ -67,10 +67,14 @@ test.describe('game modes', () => {
     await kiosk.startLiveSession();
     await kiosk.dismissAllCourtCalls();
 
-    // Leaderboard renders and the first round-robin fixture dispatches
+    // Leaderboard renders and the first round-robin fixture stages on Court 1
     await expect(
       page.getByText('Winner Takes All — Live Leaderboard')
     ).toBeVisible();
+    await expect(kiosk.courtCard(1)).toContainText('Ready to start');
+
+    // Confirm the staged fixture → the match goes In Play
+    await kiosk.startStagedGames();
     await expect(kiosk.courtCard(1)).toContainText('In Play');
 
     // High-Low seeding: the two Advanced players must never be teammates
